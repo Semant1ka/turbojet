@@ -3,3 +3,4 @@
 1791626917077897518 an order's receipt checked after a finalization in the same step had ended the session that recorded it (simulator bug)
 1792659356744619810 a NotApplied in a finalized session's flow, delivered past over its lingering connection after the next session began, counted as a lost message (simulator bug)
 1793269549424292992 a late crash and a trap armed while busy struck after the busy period, each costing a restart and a maximum backoff, past a settle limit counted from its end (simulator bug)
+1795784881347586207 a finalization in the step that wrote a connection's first Sequence made the checker take the connection for the new session, numbered from 1 (simulator bug)

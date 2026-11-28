@@ -429,6 +429,9 @@ impl Checker {
             | Frame::NegotiationResponse
             | Frame::Establish { .. }
             | Frame::EstablishmentAck { .. } => {
+                // The connection begins in the session its handshake is for: a finalization can
+                // end that session in the step that writes its first Sequence.
+                self.wire(side, conn);
                 self.handshake(conn, &frame)?;
             }
             // The client may name a session its Negotiate never reached the server with (lost with
