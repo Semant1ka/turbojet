@@ -16,9 +16,10 @@ updates:
       # purpose, and @stable and @nightly move by themselves.
       - dependency-name: dtolnay/rust-toolchain
 
-  # The workspace, and the fuzz crate, which has its own Cargo.lock outside it.
+  # The workspace, and the fuzz crate and Python bindings, which have their own Cargo.lock outside
+  # it. Both depend on turbojet by path, so a manifest bump there must update their lockfiles too.
   - package-ecosystem: cargo
-    directories: ["/", "/crates/turbojet/fuzz"]
+    directories: ["/", "/crates/turbojet/fuzz", "/crates/turbojet-python"]
     schedule:
       interval: monthly
     # Releases at least two weeks old, so a broken one is usually yanked or fixed first.
