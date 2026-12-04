@@ -2,7 +2,7 @@
 
 Notable changes to the published crates.
 
-## Unreleased
+## 0.12.1 (2026-12-04)
 
 ### `turbojet`
 

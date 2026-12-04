@@ -908,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "turbojet"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "compact_str",
  "jiff",
@@ -924,7 +924,7 @@ dependencies = [
 
 [[package]]
 name = "turbojet-fix"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "turbojet-message",
 ]
@@ -942,7 +942,7 @@ dependencies = [
 
 [[package]]
 name = "turbojet-message"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "compact_str",
  "jiff",
