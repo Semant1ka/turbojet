@@ -239,6 +239,16 @@ where
             Ok(())
         }
         result => {
+            // As in `drive`, without waiting on the runtime.
+            if let Some(store) = d.store.as_mut() {
+                let done = loop {
+                    if let Some(done) = poll_once(store.finished()) {
+                        break done;
+                    }
+                    std::hint::spin_loop();
+                };
+                d.on_store_done(done);
+            }
             d.session.on_disconnect(Instant::now().into_std());
             result.map(|_| ())
         }
@@ -270,6 +280,13 @@ where
         }
         result => {
             assert!(!matches!(result, Ok(Ended::Abandoned)), "only the spinning driver abandons a connection");
+            // A store job under way holds the session's files (a commit, its seqnums file and that
+            // file's lock): wait for it, so the session isn't released, to be opened again by an
+            // operator's change or the next connection, while they're still held.
+            if let Some(store) = d.store.as_mut() {
+                let done = store.finished().await;
+                d.on_store_done(done);
+            }
             d.session.on_disconnect(Instant::now().into_std());
             result.map(|_| ())
         }
@@ -2296,6 +2313,52 @@ mod tests {
         assert_eq!(sent.await.unwrap(), 4, "after the replies to the Logon, A and B");
         let calls = calls.lock().unwrap().clone();
         assert_eq!(calls.iter().filter(|c| *c == "commit").count(), 3, "{calls:?}");
+    }
+
+    /// A connection lost while a commit is under way keeps its session claimed until the commit
+    /// ends. The store's job still holds the session's files (a `DiskStorage` commit holds its
+    /// seqnums file, and so that file's lock): released before, the session could be opened again
+    /// meanwhile, by an operator's change or the next connection, and find its store locked.
+    #[tokio::test]
+    async fn a_connection_lost_during_a_commit_keeps_the_session_until_the_commit_ends() {
+        let storage = crate::store::deferring::DeferringStorage::default();
+        let (permits, gate) = std::sync::mpsc::channel::<()>();
+        let gate = Arc::new(std::sync::Mutex::new(gate));
+        *storage.job.lock().unwrap() =
+            Arc::new(move || gate.lock().unwrap().recv().map_err(|_| io::Error::other("the test ended")));
+        let calls = storage.calls.clone();
+        let commits = move || calls.lock().unwrap().iter().filter(|c| *c == "commit").count();
+        let (ours, mut peer) = duplex(1 << 20);
+        let registry = Arc::new(SessionRegistry::new(Arc::new(storage)));
+        let now = tokio::time::Instant::now().into_std();
+        let (session, commands) =
+            Session::acceptor(SessionConfig::new("FIX.4.2", "US"), registry.clone(), Arc::new(Acker), now).unwrap();
+        let connection = tokio::spawn(run(ours, session, commands));
+        let logon = Message::new(MsgType::Logon).with(tags::ENCRYPT_METHOD, "0").with(tags::HEART_BT_INT, 30u64);
+        peer.write_all(&from_peer(1, logon)).await.unwrap();
+        permits.send(()).unwrap();
+        let mut buf = Vec::new();
+        assert_eq!(receive(&mut peer, &mut buf, 1).await[0].msg_type(), MsgType::Logon);
+
+        // A's commit starts and waits; the connection is lost meanwhile.
+        peer.write_all(&from_peer(2, order("A"))).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while commits() < 2 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("A's commit started");
+        drop(peer);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let handle = registry.handle(peer_session());
+        assert!(handle.is_connected(), "the session was released while its commit ran");
+        assert!(!connection.is_finished());
+
+        permits.send(()).unwrap();
+        let ended = tokio::time::timeout(Duration::from_secs(5), connection).await.expect("ended once committed");
+        assert!(ended.unwrap().is_ok(), "a lost connection");
+        assert!(!handle.is_connected());
     }
 
     /// A peer that sends a Logout and closes while a commit is under way is noticed once the

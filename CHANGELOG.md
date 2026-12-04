@@ -2,6 +2,16 @@
 
 Notable changes to the published crates.
 
+## Unreleased
+
+### `turbojet`
+
+- **Fixed:** a connection lost while its store was committing (or opening the session's log)
+  released the session before the store's job had finished, and the job still held the
+  session's files. An operator's change or the next connection could then open the store
+  meanwhile and fail: with `DiskStorage`, "the seqnums file is locked by another process". The
+  connection now waits for the job before it lets the session go.
+
 ## 0.12.1 (2026-12-04)
 
 ### `turbojet`
