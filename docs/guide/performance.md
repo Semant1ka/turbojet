@@ -253,15 +253,15 @@ A synced commit costs what the device does: 49 µs on `c9gd`'s instance storage 
 ### On a Mac
 
 Apple M4 Pro (8 performance and 4 efficiency cores), macOS 27, Rust 1.98.1, criterion medians,
-November 2026. Over localhost only.
+November 2026 (the session rows December). Over localhost only.
 
 | Benchmark | Time | Rate |
 |---|---|---|
 | Decode NewOrderSingle (169 B): into a new message / a reused one | 160 ns / 133 ns | 1,006 / 1,215 MiB/s |
 | Encode ExecutionReport (209 B) | 46 ns | 4.2 GiB/s |
 | Typed parse NewOrderSingle, borrowed (no groups / with 3 allocations) | 25 ns / 41 ns | |
-| Session: order → ack, wire to wire (decode + session, which encodes) | 782 ns | 1.28M msg/s |
-| Session: an initiator taking in an ExecutionReport, wire to `on_message` | 317 ns | 3.15M msg/s |
+| Session: order → ack, wire to wire (decode + session, which encodes) | 752 ns | 1.33M msg/s |
+| Session: an initiator taking in an ExecutionReport, wire to `on_message` | 305 ns | 3.28M msg/s |
 | Store a sent message and commit it: memory / disk / disk + fsync | 12 ns / 1.5 µs / 3.9 ms | |
 | Round trip over localhost TCP, one at a time, replying from `on_message` | 11.6 µs | 86k/s |
 | The same, both ends spinning (`run_spinning`) | 8.8 µs | 113k/s |

@@ -1590,10 +1590,10 @@ how the compiler happens to partition the crate.
 | Typed parse NewOrderSingle, owned (no groups / with 3 allocations) | 112 ns / 176 ns | |
 | Typed parse FIX 4.4 NewOrderSingle with nested groups (363 B): borrowed / reading every entry / owned | 85 ns / 557 ns / 470 ns | |
 | Typed build ExecutionReport | 142 ns | |
-| Format a timestamp (same second / new second) | 9.0 ns / 27 ns | |
-| Session: order → ack, no I/O, encoded reply (memory store) | 628 ns | 1.59M msg/s |
-| Session: order → ack, wire to wire (decode + session, which encodes) | 782 ns | 1.28M msg/s |
-| Session: an initiator taking in an ExecutionReport, wire to `on_message` | 317 ns | 3.15M msg/s |
+| Format a timestamp (same second / new second) | 6.3 ns / 16 ns | |
+| Session: order → ack, no I/O, encoded reply (memory store) | 601 ns | 1.66M msg/s |
+| Session: order → ack, wire to wire (decode + session, which encodes) | 752 ns | 1.33M msg/s |
+| Session: an initiator taking in an ExecutionReport, wire to `on_message` | 305 ns | 3.28M msg/s |
 | Store a sent message and commit it: memory / disk / disk + fsync | 12 ns / 1.5 µs / 3.9 ms | |
 | Store a sent message, 100 per commit: disk / disk + fsync | 37 ns / 39 µs | |
 | Store a sent message and commit it: SQLite / SQLite synced / PostgreSQL | 66 µs / 4.1 ms / 184 µs | |
@@ -1627,7 +1627,7 @@ Entrypoint schema; the FIXP rows carry its orders under FIXP 1.0 with recoverabl
 storing in memory. The FAST rows use the FAST specification's own incremental refresh template,
 each message following the one before. The SQL rows used PostgreSQL 18 on the same machine over
 TCP, and SQLite synced is `synchronous = FULL` with `fullfsync`, as `DiskStorage`'s fsync is. Rows
-were measured 2026-11-13;
+were measured 2026-11-13, the timestamp and session rows 2026-12-03;
 [Measurement history](#measurement-history) says what each was before.
 
 `tests/allocations.rs` counts heap allocations per order → ack, wire to wire, by stage, and fails if any stage's
@@ -1680,7 +1680,18 @@ bytes; ClOrdID, Symbol and Account here are kept inline.
 
 ### Measurement history
 
-[Current numbers](#current-numbers) has the latest. Every row was re-measured 2026-11-13 on the
+[Current numbers](#current-numbers) has the latest. Every row but the SQL rows and the resend steps
+was re-measured 2026-12-03 on the same machine, on `main` at 6d090f7; only the timestamp and session
+rows moved, so only they changed. On 2026-11-13: timestamps 9.0 / 27 ns, the session 628 ns and
+782 ns wire to wire, and the initiator taking in a report 317 ns. The switch to jiff made formatting
+a timestamp faster (see [Parsing and encoding](#parsing-and-encoding)), and each message carries one, so the session
+rows are 4-5% faster. Run alternately with 12059cc, two rounds each: timestamps 6.3 against 9.0 to
+9.2 ns and 16.1 against 27.4 ns, order → ack 606 to 609 against 636 to 639 ns, wire to wire 757 to
+765 against 791 ns, the initiator 310 to 312 against 321 to 322 ns. The other rows stayed within
+5%. The TCP round trip replying from `on_message` took 9.5 µs, one run, in the lower of the two
+modes the next paragraph describes, so its row is left at 11.6 µs.
+
+Before that, every row was re-measured 2026-11-13 on the
 same machine, on `main` at 12059cc, the SQL rows against PostgreSQL 18.7. The round trips are
 medians of five runs, and the TCP round trip replying from `on_message` of nine. That one varied
 more than before, 9.6 to 13.0 µs, against 9.9 to 11.0 µs for c0f3dcc run alternately with it the
