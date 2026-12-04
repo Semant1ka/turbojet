@@ -29,6 +29,8 @@ compact_str.workspace = true
 rust_decimal.workspace = true
 tokio.workspace = true
 tokio-rustls = { workspace = true, optional = true }
+# Not used directly: at least 0.23.48, whose key exchange is post-quantum first.
+rustls = { workspace = true, optional = true }
 x509-parser = { workspace = true, optional = true }
 p12-keystore = { workspace = true, optional = true }
 roxmltree = { workspace = true, optional = true }
@@ -37,8 +39,8 @@ turbojet-dictionary = { workspace = true, optional = true }
 turbojet-message.workspace = true
 
 [features]
-# TLS transport for Acceptor and Initiator (rustls with the ring crypto provider).
-tls = ["dep:tokio-rustls", "dep:x509-parser"]
+# TLS transport for Acceptor and Initiator (rustls with the aws-lc-rs crypto provider; needs a C compiler).
+tls = ["dep:tokio-rustls", "dep:rustls", "dep:x509-parser"]
 # Certificates and keys from PKCS#12 bundles (.p12, .pfx) as well as PEM (tls::Identity::from_pkcs12).
 pkcs12 = ["tls", "dep:p12-keystore"]
 # Per-session counters and gauges through the `metrics` facade; install a recorder to export them.

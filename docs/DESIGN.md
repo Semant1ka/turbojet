@@ -87,7 +87,7 @@ configurable backoff (by default 1 s to 60 s, jittered), and acceptors limit con
 and per IP address, accept them only from allowed addresses and ranges, and give each counterparty its own settings, decided at Logon, and its own
 store.
 
-PKCS#12 bundles are decoded by `p12-keystore`: ring, which rustls uses here, has no AES-CBC, 3DES
+PKCS#12 bundles are decoded by `p12-keystore`: rustls's crypto provider offers no AES-CBC, 3DES
 or RC2 to decrypt them. It reads the AES form (OpenSSL 3's default) and the legacy RC2 and 3DES
 one that older OpenSSL, Windows and Java tools write, and its one key and chain go through the
 same check as PEM (`Identity::from_der`). A bundle with several keys is refused rather than one

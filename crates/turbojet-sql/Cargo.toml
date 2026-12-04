@@ -33,6 +33,7 @@ postgres = ["sqlx/postgres"]
 replica = ["dep:turbojet-replica"]
 # TLS for PostgreSQL connections (rustls with the ring crypto provider), trusting the operating
 # system's certificate store.
+# Still ring: sqlx 0.8's aws-lc-rs option trusts webpki-roots' bundle instead of the system's store.
 tls = ["sqlx/tls-rustls-ring-native-roots"]
 
 [dev-dependencies]

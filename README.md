@@ -42,8 +42,8 @@ bug in a FIX engine can send a duplicate order or lose a fill.
   session and encoding allocate nothing ([Benchmarks](#benchmarks)).
 - **Embeddable.** A library, not a server. Every layer is public, from the codec through the
   sans-IO session to the transports, and stores, clocks and transports can be replaced.
-- **Pure Rust.** No `unsafe` in the engine. The only C and assembly are in `ring`, under the
-  optional `tls` feature.
+- **Pure Rust.** No `unsafe` in the engine. The only C and assembly are in AWS-LC (through `aws-lc-rs`),
+  under the optional `tls` feature.
 
 | Crate | |
 |---|---|

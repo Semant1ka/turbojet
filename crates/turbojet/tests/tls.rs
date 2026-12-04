@@ -664,6 +664,27 @@ async fn a_new_server_certificate_is_presented_from_the_next_handshake() {
     }
 }
 
+/// Both sides agree on a post-quantum key exchange, the hybrid X25519MLKEM768: traffic recorded now
+/// can't be read later by a quantum computer.
+#[tokio::test]
+async fn the_key_exchange_is_post_quantum() {
+    let pki = Pki::new();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let acceptor = pki.acceptor(Auth::None);
+    let accepted = tokio::spawn(async move { acceptor.accept(listener.accept().await.unwrap().0).await.unwrap() });
+    let tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let name = tls::ServerName::try_from("localhost").unwrap();
+    let dialled =
+        timeout(Duration::from_secs(5), pki.connector("ca.pem", None).connect(name, tcp)).await.unwrap().unwrap();
+    let accepted = timeout(Duration::from_secs(5), accepted).await.unwrap().unwrap();
+    for group in
+        [accepted.get_ref().1.negotiated_key_exchange_group(), dialled.get_ref().1.negotiated_key_exchange_group()]
+    {
+        assert_eq!(group.map(|g| g.name()), Some(rustls::NamedGroup::X25519MLKEM768));
+    }
+}
+
 #[test]
 fn a_key_that_isnt_the_certificates_is_refused() {
     let pki = Pki::new();

@@ -2,6 +2,17 @@
 
 Notable changes to the published crates.
 
+## Unreleased
+
+### `turbojet`
+
+- **Changed:** TLS (`tls`) is on aws-lc-rs, not ring, which rustls 0.23.48 deprecates for having
+  no post-quantum key exchange. An acceptor's and an initiator's key exchange is now the hybrid
+  X25519MLKEM768 first, then X25519 and the NIST curves, so a counterparty without it still
+  connects. Building with `tls` now needs a C compiler (and cmake on a target AWS-LC has no
+  pregenerated bindings for). `turbojet-sql`'s `tls` stays on ring, as sqlx 0.8's aws-lc-rs
+  option would trust a bundled root store instead of the system's.
+
 ## 0.12.0 (2026-11-20)
 
 ### `turbojet`, `turbojet-message`, `turbojet-fix`

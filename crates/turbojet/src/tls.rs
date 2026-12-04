@@ -1,4 +1,6 @@
-//! TLS transport (feature `tls`), using rustls with the `ring` crypto provider.
+//! TLS transport (feature `tls`), using rustls with the `aws-lc-rs` crypto provider: its key
+//! exchange post-quantum first, the hybrid X25519MLKEM768, falling back to X25519 and the NIST curves
+//! for a peer without it.
 //!
 //! Build a [`TlsAcceptor`] for [`Acceptor::serve_tls`](crate::Acceptor::serve_tls) or a
 //! [`TlsConnector`] for an initiator's [`InitiatorTls`](crate::InitiatorTls):
@@ -18,7 +20,7 @@ use std::sync::{Arc, RwLock};
 use tokio_rustls::rustls::client::WebPkiServerVerifier;
 use tokio_rustls::rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use tokio_rustls::rustls::client::{ResolvesClientCert, Resumption};
-use tokio_rustls::rustls::crypto::{CryptoProvider, ring, verify_tls12_signature, verify_tls13_signature};
+use tokio_rustls::rustls::crypto::{CryptoProvider, aws_lc_rs, verify_tls12_signature, verify_tls13_signature};
 #[cfg(feature = "pkcs12")]
 use tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer;
 use tokio_rustls::rustls::pki_types::pem::PemObject;
@@ -688,7 +690,7 @@ pub(crate) fn peer_certificates(certs: Option<&[CertificateDer<'_>]>) -> Vec<Pee
 }
 
 fn provider() -> Arc<CryptoProvider> {
-    Arc::new(ring::default_provider())
+    Arc::new(aws_lc_rs::default_provider())
 }
 
 fn certificates(path: &Path) -> io::Result<Vec<CertificateDer<'static>>> {
