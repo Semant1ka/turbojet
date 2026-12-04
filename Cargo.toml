@@ -6,7 +6,7 @@ exclude = ["crates/turbojet-python"]
 resolver = "3"
 
 [workspace.package]
-version = "0.12.1"
+version = "0.12.2"
 edition = "2024"
 # File::try_lock (DiskStorage session locking) was stabilised in 1.89.
 rust-version = "1.89"
@@ -81,10 +81,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tempfile = "3"
 # Parses generated docs as rustdoc does, in turbojet-codegen's tests.
 pulldown-cmark = { version = "0.13", default-features = false }
-turbojet = { version = "0.12.1", path = "crates/turbojet" }
-turbojet-dictionary = { version = "0.12.1", path = "crates/turbojet-dictionary" }
-turbojet-message = { version = "0.12.1", path = "crates/turbojet-message" }
-turbojet-replica = { version = "0.12.1", path = "crates/turbojet-replica" }
+turbojet = { version = "0.12.2", path = "crates/turbojet" }
+turbojet-dictionary = { version = "0.12.2", path = "crates/turbojet-dictionary" }
+turbojet-message = { version = "0.12.2", path = "crates/turbojet-message" }
+turbojet-replica = { version = "0.12.2", path = "crates/turbojet-replica" }
 # Path only: turbojet dev-depends on them, and a version would force them onto crates.io first.
 turbojet-config = { path = "crates/turbojet-config" }
 turbojet-fix = { path = "crates/turbojet-fix" }
