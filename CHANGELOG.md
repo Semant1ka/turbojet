@@ -10,6 +10,9 @@ Notable changes to the published crates.
   [PRICE]` or a JSON order; `o`, then the path of an orders file. `--fields FILE`, or `f` while it
   runs, adds the `TAG=VALUE` lines of a file to every order. `s` asks the venue for the selected
   order's state. With nothing piped to stdin it starts with no orders.
+- **Added:** a `venue` example to try fix-tester on: a pretend FIX 4.2 venue that acknowledges each
+  order, then fills it unless it's cancelled first. Orders for one quantity rest and for another are
+  rejected (`--rest-qty`, `--reject-qty`).
 
 ## 0.12.2 (2026-12-04)
 

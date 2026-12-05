@@ -144,6 +144,12 @@ test = true
 [[example]]
 name = "ack"
 
+# A pretend venue that acknowledges each order, then fills it unless it's cancelled first: one to
+# try fix-tester on.
+[[example]]
+name = "venue"
+test = true
+
 # Both roles in one program, logging on and placing an order: the readme's first program.
 [[example]]
 name = "quickstart"

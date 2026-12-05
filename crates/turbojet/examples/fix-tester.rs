@@ -2,7 +2,7 @@
 //! every ExecutionReport and OrderCancelReject as it arrives, and cancels orders.
 //!
 //! ```sh
-//! cargo run --example gateway --all-features -- --allow CLIENT1     # a venue to try it on
+//! cargo run --example venue                  # a venue to try it on, that fills orders
 //! cargo run --example fix-tester -- --field 9001=TRADER1 < orders.json
 //! ```
 //!
