@@ -20,11 +20,17 @@
 //! a price, else market); `time_in_force` day, ioc, gtc or gtd (default day). `cl_ord_id` defaults
 //! to one made up for this run. `fields` adds any other tags, such as ExecInst(18) for a peg,
 //! ExpireTime(126) for GTD, or a venue's own user-defined tags; `--field TAG=VALUE` adds one to
-//! every order.
+//! every order, and `--fields FILE` adds those a file lists, one `TAG=VALUE` a line (blank lines
+//! and `#` comments skipped). An order's own `fields` win over these.
 //!
 //! On a terminal it shows the orders in a table above a log of updates: ↑/↓ (or j/k) select an
-//! order, `c` cancels it, `a` cancels every open order, `q` or Ctrl-C logs out. Otherwise (stdout
-//! piped to a file, say) it prints the updates one per line, and Ctrl-C logs out.
+//! order, `c` cancels it, `s` asks the venue for its state, `a` cancels every open order, `n`
+//! enters a new one, `o` enters those of another orders file, `f` adds the fields of another fields
+//! file to every order from then on, `q` or Ctrl-C logs out. A new order is typed as `SIDE QTY
+//! SYMBOL [PRICE]` (`buy 100 ACME 85.10`) or as one of the file's JSON objects, and a file as its
+//! path (`~/` is the home directory); Enter enters it and Esc drops it. Without `--orders`, a
+//! terminal on stdin means no orders to start with. Otherwise (stdout piped to a file, say) it
+//! prints the updates one per line, and Ctrl-C logs out.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::error::Error;
@@ -47,8 +53,9 @@ use turbojet::{
     SessionConfig, SessionHandle,
 };
 use turbojet_fix::fix42::{
-    ExecType, ExecutionReport, HandlInst, NewOrderSingle, NewOrderSingleRequired, OrdStatus, OrdType,
-    OrderCancelReject, OrderCancelRequest, OrderCancelRequestRequired, Side, TimeInForce,
+    ExecTransType, ExecType, ExecutionReport, HandlInst, NewOrderSingle, NewOrderSingleRequired, OrdStatus, OrdType,
+    OrderCancelReject, OrderCancelRequest, OrderCancelRequestRequired, OrderStatusRequest, OrderStatusRequestRequired,
+    Side, TimeInForce,
 };
 
 /// More than anyone would type in by hand; a bound on the file's size in memory.
@@ -87,7 +94,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     if tui {
         spawn_key_reader(tx);
         let mut terminal = ratatui::init();
-        let result = run_tui(&mut terminal, &session, &mut blotter, &mut events).await;
+        let result = run_tui(&mut terminal, &session, &mut blotter, &mut events, args.fields).await;
         ratatui::restore();
         result?;
     } else {
@@ -104,17 +111,50 @@ async fn run_tui(
     session: &SessionHandle,
     blotter: &mut Blotter,
     events: &mut mpsc::UnboundedReceiver<Event>,
+    mut extra: Fields,
 ) -> Result<(), Box<dyn Error>> {
     let mut selected = TableState::default().with_selected(0);
+    // What's being typed, from `n`, `o` or `f` until Enter or Esc.
+    let mut input: Option<(Prompt, String)> = None;
     loop {
-        terminal.draw(|frame| draw(frame, blotter, &mut selected))?;
+        // Drawing an empty table clears the selection: select the first order once there is one.
+        if selected.selected().is_none() && !blotter.orders.is_empty() {
+            selected.select_first();
+        }
+        terminal.draw(|frame| draw(frame, blotter, &mut selected, input.as_ref()))?;
         match events.recv().await {
             Some(Event::Message(msg)) => blotter.on_message(&msg)?,
             Some(Event::Log(line)) => blotter.note(line),
-            Some(Event::Key(key)) => match key.code {
-                KeyCode::Char('c' | 'C') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    logout(session, blotter)?;
+            Some(Event::Key(key))
+                if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+                logout(session, blotter)?;
+            }
+            Some(Event::Key(key)) if input.is_some() => match key.code {
+                KeyCode::Enter => {
+                    let Some((prompt, line)) = input.take() else { continue };
+                    let entered = match prompt {
+                        Prompt::Order => parse_order(&line).and_then(|spec| blotter.enter(session, &spec, &extra)),
+                        Prompt::File => read_orders(Some(&expand_home(line.trim())))
+                            .and_then(|specs| blotter.enter_orders(session, &specs, &extra)),
+                        Prompt::Fields => read_fields(&expand_home(line.trim())).map(|fields| {
+                            extra.extend(fields);
+                            let all: Vec<String> = extra.iter().map(|(tag, value)| format!("{tag}={value}")).collect();
+                            blotter.note(format!("every order now adds {}", all.join(" ")));
+                        }),
+                    };
+                    if let Err(e) = entered {
+                        blotter.note(format!("'{line}': {e}"));
+                    }
                 }
+                KeyCode::Esc => input = None,
+                KeyCode::Backspace => {
+                    input.as_mut().map(|(_, text)| text.pop());
+                }
+                KeyCode::Char(c) => input.as_mut().into_iter().for_each(|(_, text)| text.push(c)),
+                _ => {}
+            },
+            Some(Event::Key(key)) => match key.code {
                 KeyCode::Up | KeyCode::Char('k') => selected.select_previous(),
                 KeyCode::Down | KeyCode::Char('j') => selected.select_next(),
                 KeyCode::Char('c') => {
@@ -122,7 +162,15 @@ async fn run_tui(
                         blotter.cancel(session, index)?;
                     }
                 }
+                KeyCode::Char('s') => {
+                    if let Some(index) = selected.selected().filter(|&i| i < blotter.orders.len()) {
+                        blotter.request_status(session, index)?;
+                    }
+                }
                 KeyCode::Char('a') => blotter.cancel_all(session)?,
+                KeyCode::Char('n') => input = Some((Prompt::Order, String::new())),
+                KeyCode::Char('o') => input = Some((Prompt::File, String::new())),
+                KeyCode::Char('f') => input = Some((Prompt::Fields, String::new())),
                 KeyCode::Char('q') => logout(session, blotter)?,
                 _ => {}
             },
@@ -160,7 +208,54 @@ fn logout(session: &SessionHandle, blotter: &mut Blotter) -> Result<(), Box<dyn 
     Ok(())
 }
 
-fn draw(frame: &mut Frame, blotter: &Blotter, selected: &mut TableState) {
+/// What the line being typed is for.
+enum Prompt {
+    /// One order, for [`parse_order`].
+    Order,
+    /// A file of orders, as `--orders` takes.
+    File,
+    /// A file of fields, as `--fields` takes.
+    Fields,
+}
+
+/// `path` with a leading `~/` made the home directory, as a shell would.
+fn expand_home(path: &str) -> String {
+    match (path.strip_prefix("~/"), std::env::var("HOME")) {
+        (Some(rest), Ok(home)) => format!("{home}/{rest}"),
+        _ => path.to_owned(),
+    }
+}
+
+/// An order typed in: `SIDE QTY SYMBOL [PRICE]`, or one JSON object as in the orders file.
+fn parse_order(line: &str) -> Result<OrderSpec, Box<dyn Error>> {
+    if line.trim_start().starts_with('{') {
+        return Ok(serde_json::from_str(line)?);
+    }
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let [side, qty, symbol, price @ ..] = words.as_slice() else {
+        return Err("expected SIDE QTY SYMBOL [PRICE], or a JSON order".into());
+    };
+    if price.len() > 1 {
+        return Err("expected SIDE QTY SYMBOL [PRICE], or a JSON order".into());
+    }
+    let side = serde_json::from_value(serde_json::Value::String(side.to_lowercase()))
+        .map_err(|_| format!("side '{side}': expected buy, sell or sell_short"))?;
+    let decimal = |text: &str| text.parse::<Decimal>().map_err(|_| format!("'{text}' isn't a decimal"));
+    Ok(OrderSpec {
+        cl_ord_id: None,
+        symbol: (*symbol).into(),
+        side,
+        qty: decimal(qty)?,
+        price: price.first().map(|price| decimal(price)).transpose()?,
+        ord_type: None,
+        time_in_force: None,
+        ex_destination: None,
+        account: None,
+        fields: BTreeMap::new(),
+    })
+}
+
+fn draw(frame: &mut Frame, blotter: &Blotter, selected: &mut TableState, input: Option<&(Prompt, String)>) {
     let [table_area, log_area, help_area] =
         Layout::vertical([Constraint::Percentage(55), Constraint::Fill(1), Constraint::Length(1)]).areas(frame.area());
 
@@ -215,7 +310,19 @@ fn draw(frame: &mut Frame, blotter: &Blotter, selected: &mut TableState) {
     });
     frame.render_widget(List::new(items).block(Block::bordered().title(" Log ")), log_area);
 
-    let help = Line::from(" ↑/↓ select   c cancel   a cancel all   q quit").style(Style::new().dark_gray());
+    let help = match input {
+        Some((Prompt::Order, text)) => {
+            Line::from(format!(" new order (SIDE QTY SYMBOL [PRICE], Enter sends, Esc drops): {text}█"))
+        }
+        Some((Prompt::File, text)) => Line::from(format!(" orders file (Enter enters them, Esc drops): {text}█")),
+        Some((Prompt::Fields, text)) => {
+            Line::from(format!(" fields file (Enter adds them to every order, Esc drops): {text}█"))
+        }
+        None => Line::from(
+            " ↑/↓ select   c cancel   s status   a cancel all   n new order   o orders file   f fields file   q quit",
+        )
+        .style(Style::new().dark_gray()),
+    };
     frame.render_widget(help, help_area);
 }
 
@@ -308,7 +415,7 @@ impl OrderSpec {
         }
     }
 
-    fn new_order(&self, cl_ord_id: &str, extra: &[(u32, String)]) -> Message {
+    fn new_order(&self, cl_ord_id: &str, extra: &Fields) -> Message {
         let mut order = NewOrderSingle::new(NewOrderSingleRequired {
             cl_ord_id: cl_ord_id.into(),
             handl_inst: HandlInst::AutomatedExecutionNoIntervention.into(),
@@ -332,7 +439,7 @@ impl OrderSpec {
         order.account = self.account.as_deref().map(Into::into);
         let mut msg = Message::from(order);
         // Per-order fields win over the --field ones for the same tag.
-        for (tag, value) in extra.iter().filter(|(tag, _)| !self.fields.contains_key(tag)) {
+        for (tag, value) in extra.iter().filter(|(tag, _)| !self.fields.contains_key(*tag)) {
             msg.set(*tag, value.as_str());
         }
         for (tag, value) in &self.fields {
@@ -364,6 +471,8 @@ struct Order {
 /// The orders, found by any ClOrdID they or their cancels have had, and a log of what happened.
 struct Blotter {
     title: String,
+    /// When this run started, in seconds: the made-up ClOrdIDs' prefix.
+    run: u64,
     orders: Vec<Order>,
     by_cl_ord_id: HashMap<String, usize>,
     log: VecDeque<String>,
@@ -371,7 +480,8 @@ struct Blotter {
 
 impl Blotter {
     fn new(title: String) -> Self {
-        Self { title, orders: Vec::new(), by_cl_ord_id: HashMap::new(), log: VecDeque::new() }
+        let run = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
+        Self { title, run, orders: Vec::new(), by_cl_ord_id: HashMap::new(), log: VecDeque::new() }
     }
 
     fn note(&mut self, line: String) {
@@ -381,38 +491,49 @@ impl Blotter {
         self.log.push_back(line);
     }
 
-    /// Enters every order, giving those without a ClOrdID one unique to this run.
+    /// Enters every order.
     fn enter_orders(
         &mut self,
         session: &SessionHandle,
         specs: &[OrderSpec],
-        extra: &[(u32, String)],
+        extra: &Fields,
     ) -> Result<(), Box<dyn Error>> {
-        let run = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-        for (n, spec) in specs.iter().enumerate() {
-            let cl_ord_id = spec.cl_ord_id.clone().unwrap_or_else(|| format!("{run}-{}", n + 1));
-            if self.by_cl_ord_id.insert(cl_ord_id.clone(), n).is_some() {
-                return Err(format!("ClOrdID {cl_ord_id} appears twice").into());
-            }
-            let msg = spec.new_order(&cl_ord_id, extra);
-            self.note(format!("-> {cl_ord_id}: {msg}"));
-            session.send(msg)?;
-            self.orders.push(Order {
-                label: cl_ord_id.clone(),
-                cl_ord_id,
-                symbol: spec.symbol.clone(),
-                side: spec.side(),
-                ord_type: spec.ord_type(),
-                qty: spec.qty,
-                price: spec.price,
-                status: "Sent".into(),
-                leaves_qty: spec.qty,
-                cum_qty: Decimal::ZERO,
-                avg_px: Decimal::ZERO,
-                done: false,
-                cancels_sent: 0,
-            });
+        for spec in specs {
+            self.enter(session, spec, extra)?;
         }
+        Ok(())
+    }
+
+    /// Enters one order, giving it a ClOrdID unique to this run if it has none.
+    fn enter(&mut self, session: &SessionHandle, spec: &OrderSpec, extra: &Fields) -> Result<(), Box<dyn Error>> {
+        let index = self.orders.len();
+        if index == MAX_ORDERS {
+            return Err(format!("at most {MAX_ORDERS} orders").into());
+        }
+        let cl_ord_id = spec.cl_ord_id.clone().unwrap_or_else(|| format!("{}-{}", self.run, index + 1));
+        if self.by_cl_ord_id.contains_key(&cl_ord_id) {
+            return Err(format!("ClOrdID {cl_ord_id} appears twice").into());
+        }
+        let msg = spec.new_order(&cl_ord_id, extra);
+        let line = format!("-> {cl_ord_id}: {msg}");
+        session.send(msg)?;
+        self.note(line);
+        self.by_cl_ord_id.insert(cl_ord_id.clone(), index);
+        self.orders.push(Order {
+            label: cl_ord_id.clone(),
+            cl_ord_id,
+            symbol: spec.symbol.clone(),
+            side: spec.side(),
+            ord_type: spec.ord_type(),
+            qty: spec.qty,
+            price: spec.price,
+            status: "Sent".into(),
+            leaves_qty: spec.qty,
+            cum_qty: Decimal::ZERO,
+            avg_px: Decimal::ZERO,
+            done: false,
+            cancels_sent: 0,
+        });
         Ok(())
     }
 
@@ -468,8 +589,9 @@ impl Blotter {
             _ => String::new(),
         };
         let line = format!(
-            "<- {}: {} -> {}{fill} leaves {} cum {}{}{}",
+            "<- {}: {}{} -> {}{fill} leaves {} cum {}{}{}",
             order.label,
+            if report.exec_trans_type.known() == Some(ExecTransType::Status) { "status " } else { "" },
             name(&report.exec_type),
             order.status,
             order.leaves_qty,
@@ -504,6 +626,20 @@ impl Blotter {
         session.send(msg)?;
         self.note(line);
         self.by_cl_ord_id.insert(cl_ord_id, index);
+        Ok(())
+    }
+
+    /// Asks the venue for the order's state, by the ClOrdID it last confirmed.
+    fn request_status(&mut self, session: &SessionHandle, index: usize) -> Result<(), Box<dyn Error>> {
+        let order = &self.orders[index];
+        let request = OrderStatusRequest::new(OrderStatusRequestRequired {
+            cl_ord_id: order.cl_ord_id.as_str().into(),
+            symbol: order.symbol.as_str().into(),
+            side: order.side.into(),
+        });
+        let line = format!("-> {}: status request", order.label);
+        session.send(request)?;
+        self.note(line);
         Ok(())
     }
 
@@ -597,17 +733,22 @@ struct Args {
     sender: String,
     target: String,
     orders: Option<String>,
-    fields: Vec<(u32, String)>,
+    fields: Fields,
 }
+
+/// The fields added to every order, by tag.
+type Fields = BTreeMap<u32, String>;
 
 const USAGE: &str = "\
 Usage: fix-tester [ADDR] [--orders FILE] [--sender ID] [--target ID] [--field TAG=VALUE]...
+                  [--fields FILE]
 
   ADDR               The venue's address (default 127.0.0.1:9876)
-  --orders FILE      Read the orders from FILE (default: stdin)
+  --orders FILE      Read the orders from FILE (default: stdin, unless it is a terminal)
   --sender ID        Our SenderCompID (default CLIENT1)
   --target ID        The venue's CompID (default GATEWAY)
-  --field TAG=VALUE  Add a field to every order, e.g. --field 9001=TRADER1";
+  --field TAG=VALUE  Add a field to every order, e.g. --field 9001=TRADER1
+  --fields FILE      Add the fields FILE lists to every order, one TAG=VALUE a line";
 
 fn parse_args() -> Result<Args, Box<dyn Error>> {
     let mut parsed = Args {
@@ -615,7 +756,7 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
         sender: "CLIENT1".into(),
         target: "GATEWAY".into(),
         orders: None,
-        fields: Vec::new(),
+        fields: Fields::new(),
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -626,9 +767,10 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
             "--target" => parsed.target = value()?,
             "--field" => {
                 let field = value()?;
-                let (tag, value) = field.split_once('=').ok_or(format!("--field {field}: expected TAG=VALUE"))?;
-                parsed.fields.push((tag.parse().map_err(|_| format!("--field {field}: bad tag"))?, value.into()));
+                let (tag, value) = parse_field(&field).map_err(|e| format!("--field {field}: {e}"))?;
+                parsed.fields.insert(tag, value);
             }
+            "--fields" => parsed.fields.extend(read_fields(&value()?)?),
             "-h" | "--help" => return Err(USAGE.into()),
             addr if !addr.starts_with('-') => parsed.addr = addr.into(),
             other => return Err(format!("unknown argument '{other}'\n\n{USAGE}").into()),
@@ -640,6 +782,8 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
 fn read_orders(path: Option<&str>) -> Result<Vec<OrderSpec>, Box<dyn Error>> {
     let json = match path {
         Some(path) => std::fs::read_to_string(path)?,
+        // Nothing piped in: start with no orders, to be typed in with `n`.
+        None if std::io::stdin().is_terminal() => return Ok(Vec::new()),
         None => {
             let mut json = String::new();
             std::io::stdin().read_to_string(&mut json)?;
@@ -651,4 +795,24 @@ fn read_orders(path: Option<&str>) -> Result<Vec<OrderSpec>, Box<dyn Error>> {
         return Err(format!("{} orders; at most {MAX_ORDERS}", orders.len()).into());
     }
     Ok(orders)
+}
+
+/// `TAG=VALUE`.
+fn parse_field(field: &str) -> Result<(u32, String), String> {
+    let (tag, value) = field.split_once('=').ok_or("expected TAG=VALUE")?;
+    Ok((tag.trim().parse().map_err(|_| format!("bad tag '{tag}'"))?, value.into()))
+}
+
+/// The fields a file lists, one `TAG=VALUE` a line; blank lines and `#` comments are skipped.
+fn read_fields(path: &str) -> Result<Fields, Box<dyn Error>> {
+    let mut fields = Fields::new();
+    for (n, line) in std::fs::read_to_string(path)?.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (tag, value) = parse_field(line).map_err(|e| format!("{path} line {}: {e}", n + 1))?;
+        fields.insert(tag, value);
+    }
+    Ok(fields)
 }

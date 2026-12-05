@@ -2,6 +2,15 @@
 
 Notable changes to the published crates.
 
+## Unreleased
+
+### `turbojet`
+
+- **Added:** the `fix-tester` example enters new orders while it runs: `n`, then `SIDE QTY SYMBOL
+  [PRICE]` or a JSON order; `o`, then the path of an orders file. `--fields FILE`, or `f` while it
+  runs, adds the `TAG=VALUE` lines of a file to every order. `s` asks the venue for the selected
+  order's state. With nothing piped to stdin it starts with no orders.
+
 ## 0.12.2 (2026-12-04)
 
 ### `turbojet`
