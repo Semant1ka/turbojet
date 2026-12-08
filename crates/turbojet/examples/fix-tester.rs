@@ -31,6 +31,11 @@
 //! path (`~/` is the home directory); Enter enters it and Esc drops it. Without `--orders`, a
 //! terminal on stdin means no orders to start with. Otherwise (stdout piped to a file, say) it
 //! prints the updates one per line, and Ctrl-C logs out.
+//!
+//! Each run starts the session's sequence numbers again at 1: it keeps them in memory and sends
+//! ResetSeqNumFlag(141)=Y on Logon. A venue that keeps one sequence a day may reject that later in
+//! the day. `--store-dir DIR` keeps them in `DIR` instead, and `--no-reset` sends no 141=Y, so a
+//! run with the same `DIR` carries on where the last one stopped.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::error::Error;
@@ -49,8 +54,8 @@ use tokio::sync::mpsc;
 use tracing_subscriber::EnvFilter;
 use turbojet::fields::{Code, Decimal, FixEnum, UtcTimestamp};
 use turbojet::{
-    Application, Context, Disconnect, Initiator, InitiatorConfig, MemoryStorage, Message, MessageReject, MsgType,
-    SessionConfig, SessionHandle,
+    Application, Context, Disconnect, DiskStorage, Initiator, InitiatorConfig, MemoryStorage, Message, MessageReject,
+    MsgType, SessionConfig, SessionHandle, SessionStorage,
 };
 use turbojet_fix::fix42::{
     ExecTransType, ExecType, ExecutionReport, HandlInst, NewOrderSingle, NewOrderSingleRequired, OrdStatus, OrdType,
@@ -73,9 +78,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     let mut config =
         InitiatorConfig::new(SessionConfig::new("FIX.4.2", args.sender), args.target).with_endpoint(args.addr.as_str());
-    config.reset_on_logon = true;
+    config.reset_on_logon = !args.no_reset;
+    let storage: Arc<dyn SessionStorage> = match &args.store_dir {
+        Some(dir) => Arc::new(DiskStorage::new(dir)?),
+        None => Arc::new(MemoryStorage::new()),
+    };
     let app = Arc::new(TesterApp { events: tx.clone() });
-    let initiator = Initiator::new(config, Arc::new(MemoryStorage::new()), app)?;
+    let initiator = Initiator::new(config, storage, app)?;
     let session = initiator.handle();
     let mut connection = tokio::spawn({
         let initiator = initiator.clone();
@@ -732,6 +741,8 @@ struct Args {
     addr: String,
     sender: String,
     target: String,
+    store_dir: Option<String>,
+    no_reset: bool,
     orders: Option<String>,
     fields: Fields,
 }
@@ -740,13 +751,15 @@ struct Args {
 type Fields = BTreeMap<u32, String>;
 
 const USAGE: &str = "\
-Usage: fix-tester [ADDR] [--orders FILE] [--sender ID] [--target ID] [--field TAG=VALUE]...
-                  [--fields FILE]
+Usage: fix-tester [ADDR] [--orders FILE] [--sender ID] [--target ID] [--store-dir DIR] [--no-reset]
+                  [--field TAG=VALUE]... [--fields FILE]
 
   ADDR               The venue's address (default 127.0.0.1:9876)
   --orders FILE      Read the orders from FILE (default: stdin, unless it is a terminal)
   --sender ID        Our SenderCompID (default CLIENT1)
   --target ID        The venue's CompID (default GATEWAY)
+  --store-dir DIR    Keep the sequence numbers in DIR, for the next run (default: in memory)
+  --no-reset         Don't send ResetSeqNumFlag(141)=Y on Logon
   --field TAG=VALUE  Add a field to every order, e.g. --field 9001=TRADER1
   --fields FILE      Add the fields FILE lists to every order, one TAG=VALUE a line";
 
@@ -755,6 +768,8 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
         addr: "127.0.0.1:9876".into(),
         sender: "CLIENT1".into(),
         target: "GATEWAY".into(),
+        store_dir: None,
+        no_reset: false,
         orders: None,
         fields: Fields::new(),
     };
@@ -765,6 +780,8 @@ fn parse_args() -> Result<Args, Box<dyn Error>> {
             "--orders" => parsed.orders = Some(value()?),
             "--sender" => parsed.sender = value()?,
             "--target" => parsed.target = value()?,
+            "--store-dir" => parsed.store_dir = Some(value()?),
+            "--no-reset" => parsed.no_reset = true,
             "--field" => {
                 let field = value()?;
                 let (tag, value) = parse_field(&field).map_err(|e| format!("--field {field}: {e}"))?;

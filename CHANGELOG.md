@@ -13,6 +13,10 @@ Notable changes to the published crates.
 - **Added:** a `venue` example to try fix-tester on: a pretend FIX 4.2 venue that acknowledges each
   order, then fills it unless it's cancelled first. Orders for one quantity rest and for another are
   rejected (`--rest-qty`, `--reject-qty`).
+- **Added:** `fix-tester` continues a session across runs: `--store-dir DIR` keeps its sequence
+  numbers in `DIR` (a `DiskStorage`) rather than in memory, and `--no-reset` sends no
+  ResetSeqNumFlag(141)=Y on Logon. Before, every run started the sequence numbers again at 1,
+  which a venue that keeps one sequence a day may reject.
 
 ## 0.12.2 (2026-12-04)
 
