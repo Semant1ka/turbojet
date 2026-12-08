@@ -17,6 +17,12 @@ Notable changes to the published crates.
   numbers in `DIR` (a `DiskStorage`) rather than in memory, and `--no-reset` sends no
   ResetSeqNumFlag(141)=Y on Logon. Before, every run started the sequence numbers again at 1,
   which a venue that keeps one sequence a day may reject.
+- **Changed:** the ClOrdIDs `fix-tester` makes up are letters and digits only, at most 16
+  characters, which the strictest venues require: `T<run>N<n>` for an order (`TTPJ312N1`, the
+  run's start time in base 36 and the order's number) and the order's with `C<k>` for its `k`th
+  cancel (`TTPJ312N1C1`). Before, they were `1796399894-1` and `1796399894-1-C1`, and a venue that
+  allows only letters and digits rejected the hyphen. A `cl_ord_id` an order gives is still used
+  as it is.
 
 ## 0.12.2 (2026-12-04)
 

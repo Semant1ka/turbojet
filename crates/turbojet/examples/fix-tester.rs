@@ -18,10 +18,13 @@
 //!
 //! `side` is buy, sell or sell_short; `ord_type` market, limit or pegged (default limit if there's
 //! a price, else market); `time_in_force` day, ioc, gtc or gtd (default day). `cl_ord_id` defaults
-//! to one made up for this run. `fields` adds any other tags, such as ExecInst(18) for a peg,
-//! ExpireTime(126) for GTD, or a venue's own user-defined tags; `--field TAG=VALUE` adds one to
-//! every order, and `--fields FILE` adds those a file lists, one `TAG=VALUE` a line (blank lines
-//! and `#` comments skipped). An order's own `fields` win over these.
+//! to one made up for this run: `T`, the run's start time in base 36, `N` and the order's number
+//! (`TTPJ312N1`); a cancel's is the order's with `C` and the cancel's number (`TTPJ312N1C1`).
+//! Letters and digits only, at most 16 characters, which the strictest venues require. `fields`
+//! adds any other tags, such as ExecInst(18) for a peg, ExpireTime(126) for GTD, or a venue's own
+//! user-defined tags; `--field TAG=VALUE` adds one to every order, and `--fields FILE` adds those a
+//! file lists, one `TAG=VALUE` a line (blank lines and `#` comments skipped). An order's own
+//! `fields` win over these.
 //!
 //! On a terminal it shows the orders in a table above a log of updates: ↑/↓ (or j/k) select an
 //! order, `c` cancels it, `s` asks the venue for its state, `a` cancels every open order, `n`
@@ -480,8 +483,8 @@ struct Order {
 /// The orders, found by any ClOrdID they or their cancels have had, and a log of what happened.
 struct Blotter {
     title: String,
-    /// When this run started, in seconds: the made-up ClOrdIDs' prefix.
-    run: u64,
+    /// When this run started, in Unix seconds and base 36: the made-up ClOrdIDs' prefix.
+    run: String,
     orders: Vec<Order>,
     by_cl_ord_id: HashMap<String, usize>,
     log: VecDeque<String>,
@@ -489,7 +492,7 @@ struct Blotter {
 
 impl Blotter {
     fn new(title: String) -> Self {
-        let run = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
+        let run = base36(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs()));
         Self { title, run, orders: Vec::new(), by_cl_ord_id: HashMap::new(), log: VecDeque::new() }
     }
 
@@ -519,7 +522,7 @@ impl Blotter {
         if index == MAX_ORDERS {
             return Err(format!("at most {MAX_ORDERS} orders").into());
         }
-        let cl_ord_id = spec.cl_ord_id.clone().unwrap_or_else(|| format!("{}-{}", self.run, index + 1));
+        let cl_ord_id = spec.cl_ord_id.clone().unwrap_or_else(|| order_cl_ord_id(&self.run, index + 1));
         if self.by_cl_ord_id.contains_key(&cl_ord_id) {
             return Err(format!("ClOrdID {cl_ord_id} appears twice").into());
         }
@@ -619,7 +622,7 @@ impl Blotter {
             return Ok(());
         }
         order.cancels_sent += 1;
-        let cl_ord_id = format!("{}-C{}", order.label, order.cancels_sent);
+        let cl_ord_id = cancel_cl_ord_id(&order.label, order.cancels_sent);
         let mut request = OrderCancelRequest::new(OrderCancelRequestRequired {
             orig_cl_ord_id: order.cl_ord_id.as_str().into(),
             cl_ord_id: cl_ord_id.as_str().into(),
@@ -660,6 +663,34 @@ impl Blotter {
         }
         Ok(())
     }
+}
+
+/// The ClOrdID made up for this run's `n`th order: `T<run>N<n>`. Letters and digits only, at most
+/// 16 characters, which the strictest venues require, even for its cancels: until 2038 the run is 6
+/// characters and `n` at most 5 digits ([`MAX_ORDERS`]), which leaves 3 for `C<k>`.
+fn order_cl_ord_id(run: &str, n: usize) -> String {
+    format!("T{run}N{n}")
+}
+
+/// The ClOrdID of the `k`th cancel sent for an order: `<order's ClOrdID>C<k>`. Over 99 cancels of
+/// one order would make a made-up one longer than 16 characters; nobody sends that many by hand.
+fn cancel_cl_ord_id(order: &str, k: u32) -> String {
+    format!("{order}C{k}")
+}
+
+/// `n` in base 36, upper case: 6 characters for Unix seconds until 2038.
+fn base36(mut n: u64) -> String {
+    const DIGITS: &[u8; 36] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let mut out = Vec::new();
+    loop {
+        out.push(DIGITS[(n % 36) as usize]);
+        n /= 36;
+        if n == 0 {
+            break;
+        }
+    }
+    out.reverse();
+    String::from_utf8(out).expect("ASCII")
 }
 
 /// An enum value's name, or its code if this FIX version doesn't list it.
@@ -832,4 +863,28 @@ fn read_fields(path: &str) -> Result<Fields, Box<dyn Error>> {
         fields.insert(tag, value);
     }
     Ok(fields)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn made_up_cl_ord_ids_are_letters_and_digits_and_at_most_16_characters() {
+        // The last second whose run is 6 characters (in 2038), the last order and the 99th cancel.
+        let run = base36(36u64.pow(6) - 1);
+        assert_eq!(run, "ZZZZZZ");
+        let order = order_cl_ord_id(&run, MAX_ORDERS);
+        let cancel = cancel_cl_ord_id(&order, 99);
+        assert_eq!(cancel, "TZZZZZZN10000C99");
+        assert!(cancel.len() <= 16 && cancel.bytes().all(|b| b.is_ascii_alphanumeric()), "{cancel}");
+    }
+
+    #[test]
+    fn base36_is_upper_case() {
+        assert_eq!(base36(0), "0");
+        assert_eq!(base36(35), "Z");
+        assert_eq!(base36(36), "10");
+        assert_eq!(base36(1_796_399_894), "TPJ312");
+    }
 }
